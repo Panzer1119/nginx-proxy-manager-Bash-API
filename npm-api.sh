@@ -20,6 +20,7 @@ VERSION="3.0.6"
 
 # NGINX_IP="127.0.0.1"
 # NGINX_PORT="81"
+# NGINX_HOST="https://npm.internal.domain"
 # API_USER="admin@example.com"
 # API_PASS="changeme"
 #
@@ -70,6 +71,7 @@ CONFIG_FILE="$SCRIPT_DIR/npm-api.conf"
 # set default variables
 DEFAULT_NGINX_IP="127.0.0.1"
 DEFAULT_NGINX_PORT="81"
+DEFAULT_NGINX_HOST=""
 DEFAULT_API_USER="admin@example.com"
 DEFAULT_API_PASS="changeme"
 DEFAULT_NGINX_PATH_DOCKER="/path/docker/npm"
@@ -97,6 +99,7 @@ if [ -f "$CONFIG_FILE" ]; then
   # First set default values
   NGINX_IP="$DEFAULT_NGINX_IP"
   NGINX_PORT="$DEFAULT_NGINX_PORT"
+  NGINX_HOST="$DEFAULT_NGINX_HOST"
   API_USER="$DEFAULT_API_USER"
   API_PASS="$DEFAULT_API_PASS"
   DATA_DIR="$DEFAULT_DATA_DIR"
@@ -117,6 +120,7 @@ else
   # Use default values
   NGINX_IP="$DEFAULT_NGINX_IP"
   NGINX_PORT="$DEFAULT_NGINX_PORT"
+  NGINX_HOST="$DEFAULT_NGINX_HOST"
   API_USER="$DEFAULT_API_USER"
   API_PASS="$DEFAULT_API_PASS"
   DATA_DIR="$DEFAULT_DATA_DIR"
@@ -128,6 +132,7 @@ else
     echo -e "\n📝 Create configuration file: $CONFIG_FILE with content:"
     echo -e "${COLOR_GREY}NGINX_IP=\"$NGINX_IP\"${CoR}     ${COLOR_YELLOW}(current default)${CoR}"
     echo -e "${COLOR_GREY}NGINX_PORT=\"$NGINX_PORT\"${CoR}  ${COLOR_YELLOW}(current default)${CoR}"
+    echo -e "${COLOR_GREY}NGINX_HOST=\"$NGINX_HOST\"${CoR}  ${COLOR_YELLOW}(current default)${CoR}"
     echo -e "${COLOR_RED}API_USER=\"admin@example.com\"${CoR}  ${COLOR_RED}(required)${CoR}"
     echo -e "${COLOR_RED}API_PASS=\"your_password\"${CoR}     ${COLOR_RED}(required)${CoR}"
     echo -e "${COLOR_GREY}DATA_DIR=\"$DATA_DIR\"${CoR}    ${COLOR_YELLOW}(current default)${CoR}"
@@ -137,9 +142,20 @@ else
 fi
 
 
-
+# Create NGINX_HOST if not set
+if [ -z "$NGINX_HOST" ]; then
+  NGINX_HOST="http://$NGINX_IP:$NGINX_PORT"
+  INSTANCE_NAME="${NGINX_IP//[.:]/_}_${NGINX_PORT}"
+else
+  INSTANCE_NAME="${NGINX_HOST//[.:\/]/_}"
+  # Remove protocol from INSTANCE_NAME
+  INSTANCE_NAME="${INSTANCE_NAME#http___}"
+  INSTANCE_NAME="${INSTANCE_NAME#https___}"
+fi
+declare -r NGINX_HOST
+declare -r INSTANCE_NAME
 # API Endpoints
-BASE_URL="http://$NGINX_IP:$NGINX_PORT/api"
+BASE_URL="$NGINX_HOST/api"
 # Set Token duration validity.
 #TOKEN_EXPIRY="365d"
 #TOKEN_EXPIRY="31536000s"
@@ -297,7 +313,7 @@ check_nginx_access() {
     echo -e "\n❌ ${COLOR_RED}ERROR: Cannot connect to NPM${CoR}"
     echo -e "🔍 Details:"
     echo -e " • URL: ${COLOR_YELLOW}$BASE_URL${CoR}"
-    echo -e " • Host: ${COLOR_YELLOW}$NGINX_IP${CoR}"
+    echo -e " • Host: ${COLOR_YELLOW}$NGINX_HOST${CoR}"
     echo -e " • Port: ${COLOR_YELLOW}${API_PORT}${CoR}"
     echo -e "\n📋 Troubleshooting:"
     echo -e " 1. Check if NPM is running"
@@ -320,7 +336,7 @@ check_token() {
     [ "$verbose" = true ] && echo -e "\n 🔍 ${COLOR_CYAN}Checking system dependencies and directories...${CoR}"
     check_dependencies
 
-    local ip_port_dir="${NGINX_IP//[.:]/_}_${NGINX_PORT}"
+    local ip_port_dir="${INSTANCE_NAME}"
     DATA_DIR_ID="$DATA_DIR/$ip_port_dir"
     BACKUP_DIR="$DATA_DIR_ID/backups"
     TOKEN_DIR="$DATA_DIR_ID/token"
@@ -791,12 +807,15 @@ display_info() {
   echo -e "${COLOR_YELLOW}\n Script Info:  ${COLOR_GREEN}${VERSION}${CoR}"
   echo -e " ${COLOR_YELLOW}Script Variables Information:${CoR}"
   #echo -e "\n ${COLOR_GREEN}DATA_DIR${CoR} ${DATA_DIR}"
-  echo -e " ${COLOR_GREEN}Config${CoR}      : ${SCRIPT_DIR}/npm-api.conf"
-  echo -e " ${COLOR_GREEN}BASE  URL${CoR}   : ${BASE_URL}"
-  echo -e " ${COLOR_GREEN}NGINX  IP${CoR}   : ${NGINX_IP}"
-  echo -e " ${COLOR_GREEN}USER NPM${CoR}    : ${API_USER}"
-  echo -e " ${COLOR_GREEN}BACKUP DIR ${CoR} : ${DATA_DIR_ID}"
-  #echo -e " ${COLOR_GREEN}DOCKER Path${CoR} : ${NGINX_PATH_DOCKER}"
+  echo -e " ${COLOR_GREEN}Config${CoR}       : ${SCRIPT_DIR}/npm-api.conf"
+  echo -e " ${COLOR_GREEN}BASE  URL${CoR}    : ${BASE_URL}"
+  echo -e " ${COLOR_GREEN}NGINX  IP${CoR}    : ${NGINX_IP}"
+  echo -e " ${COLOR_GREEN}NGINX  PORT${CoR}  : ${NGINX_PORT}"
+  echo -e " ${COLOR_GREEN}NGINX  HOST${CoR}  : ${NGINX_HOST}"
+  echo -e " ${COLOR_GREEN}INSTANCE NAME${CoR}: ${INSTANCE_NAME}"
+  echo -e " ${COLOR_GREEN}USER NPM${CoR}     : ${API_USER}"
+  echo -e " ${COLOR_GREEN}BACKUP DIR ${CoR}  : ${DATA_DIR_ID}"
+  #echo -e " ${COLOR_GREEN}DOCKER Path${CoR}  : ${NGINX_PATH_DOCKER}"
 
   DATE=$(date +"_%Y_%m_%d__%H_%M_%S")
   BACKUP_PATH="$BACKUP_DIR"
@@ -3543,7 +3562,7 @@ full_backup() {
     if [ -n "$USERS_RESPONSE" ] && echo "$USERS_RESPONSE" | jq empty 2>/dev/null; then
         users_count=$(echo "$USERS_RESPONSE" | jq '. | length')
         # Save users to dedicated file
-        echo "$USERS_RESPONSE" | jq '.' > "$BACKUP_PATH/.user/users_${NGINX_IP//./_}$DATE.json"
+        echo "$USERS_RESPONSE" | jq '.' > "$BACKUP_PATH/.user/users_${INSTANCE_NAME}$DATE.json"
         # Add users to full configuration
         jq --argjson users "$USERS_RESPONSE" '. + {users: $users}' \
             "$BACKUP_PATH/full_config${DATE}.json" > "$BACKUP_PATH/full_config${DATE}.json.tmp"
@@ -3565,7 +3584,7 @@ full_backup() {
     #echo -e "\n🔍 DEBUG Settings Response: $SETTINGS_RESPONSE"  # Debug line
     if [ -n "$SETTINGS_RESPONSE" ] && echo "$SETTINGS_RESPONSE" | jq empty 2>/dev/null; then
         # Save settings to dedicated file
-        echo "$SETTINGS_RESPONSE" | jq '.' > "$BACKUP_PATH/.settings/settings_${NGINX_IP//./_}$DATE.json"
+        echo "$SETTINGS_RESPONSE" | jq '.' > "$BACKUP_PATH/.settings/settings_${INSTANCE_NAME}$DATE.json"
         # Add settings to full configuration
         jq --argjson settings "$SETTINGS_RESPONSE" '. + {settings: $settings}' \
             "$BACKUP_PATH/full_config${DATE}.json" > "$BACKUP_PATH/full_config${DATE}.json.tmp"
@@ -3584,7 +3603,7 @@ full_backup() {
     if [ -n "$ACCESS_LISTS_RESPONSE" ] && echo "$ACCESS_LISTS_RESPONSE" | jq empty 2>/dev/null; then
         access_lists_count=$(echo "$ACCESS_LISTS_RESPONSE" | jq '. | length')
         # Save access lists to dedicated file
-        echo "$ACCESS_LISTS_RESPONSE" | jq '.' > "$BACKUP_PATH/.access_lists/access_lists_${NGINX_IP//./_}$DATE.json"
+        echo "$ACCESS_LISTS_RESPONSE" | jq '.' > "$BACKUP_PATH/.access_lists/access_lists_${INSTANCE_NAME}$DATE.json"
         # Add access lists to full configuration
         jq --argjson lists "$ACCESS_LISTS_RESPONSE" '. + {access_lists: $lists}' \
             "$BACKUP_PATH/full_config${DATE}.json" > "$BACKUP_PATH/full_config${DATE}.json.tmp"
@@ -3606,8 +3625,7 @@ full_backup() {
         hosts_count=$(echo "$ALL_HOSTS_RESPONSE" | jq '. | length')
 
         # Save all hosts metadata
-        echo "$ALL_HOSTS_RESPONSE" | jq '.' > "$BACKUP_PATH/.Proxy_Hosts/all_hosts_${NGINX_IP//./_}$DATE.json"
-
+        echo "$ALL_HOSTS_RESPONSE" | jq '.' > "$BACKUP_PATH/.Proxy_Hosts/all_hosts_${INSTANCE_NAME}$DATE.json"
         # Process each proxy host - Utiliser while read avec un pipe pour préserver les variables
         while IFS= read -r host; do
             local host_id=$(echo "$host" | jq -r '.id')
@@ -3705,7 +3723,7 @@ full_backup() {
         done < <(echo "$ALL_HOSTS_RESPONSE" | jq -c '.[]')
 
         # Create latest symlink for hosts
-        ln -sf "$BACKUP_PATH/.Proxy_Hosts/all_hosts_${NGINX_IP//./_}$DATE.json" \
+        ln -sf "$BACKUP_PATH/.Proxy_Hosts/all_hosts_${INSTANCE_NAME}$DATE.json" \
             "$BACKUP_PATH/.Proxy_Hosts/all_hosts_latest.json"
 
         echo -e "\n ✅ ${COLOR_GREEN}Backed up $hosts_count proxy hosts${CoR}"
